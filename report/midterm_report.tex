@@ -1,0 +1,498 @@
+\documentclass[12pt, a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{hyperref}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{multirow}
+\usepackage[numbers]{natbib}
+\usepackage{url}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=blue!70!black,
+    urlcolor=blue!70!black,
+}
+
+\title{%
+    \textbf{Mid-Term Report} \\[0.3em]
+    \Large Prediction of Students' Academic Performance \\
+    Using Machine Learning Algorithms
+}
+\author{
+    Muhammad Bilal \\
+    \texttt{mbilal@iastate.edu}
+    \and
+    Sibtain Ahmed \\
+    \texttt{sibtain@iastate.edu}
+}
+\date{COMS 5740 --- Spring 2026 \\[0.3em] Iowa State University}
+
+\begin{document}
+\maketitle
+
+% ============================================================
+\begin{abstract}
+This report presents the mid-term progress of our project on predicting students' academic performance using machine learning.
+Educational institutions need early identification of at-risk students so that timely interventions can improve learning outcomes.
+We formulate the problem as a four-class classification task---predicting how much extra attention a student needs (High, Moderate, Low, or No Extra)---using demographic, behavioral, and early academic indicators.
+We analyze two publicly available datasets: the UCI Student Performance dataset (1,044 records from secondary-school Math and Portuguese courses) and a Kaggle Student Performance dataset (2,392 high-school records).
+After comprehensive exploratory data analysis, feature engineering, and preprocessing, we train Logistic Regression models as our baseline classifier.
+On the Kaggle dataset the model achieves \textbf{81.48\%} test accuracy, while on the more challenging UCI dataset---where the target is derived from the final grade and the first-period grade is used as an early indicator---the model reaches \textbf{63.06\%} test accuracy with 5-fold stratified cross-validation accuracy of \textbf{64.79\%}.
+These results establish a solid baseline for the remaining models (SVM, Random Forest, Neural Network) planned for the final submission.
+\end{abstract}
+
+% ============================================================
+\section{Introduction}
+\label{sec:intro}
+
+Educational institutions and teachers often identify struggling students only after final examinations, when it is too late to provide meaningful support.
+Early prediction of academic performance can enable proactive intervention, improve student success rates, and help educators make data-driven decisions.
+
+Machine learning offers a powerful approach to this problem: by learning complex relationships among demographic backgrounds, study habits, lifestyle factors, and historical grades, predictive models can flag at-risk students early in the semester.
+
+In this project, we build a machine learning pipeline that predicts a student's \emph{attention level}---a four-class categorical variable indicating how much extra support the student is likely to need.
+For the mid-term milestone, we implement and evaluate Logistic Regression as the baseline model on two separate datasets.
+The remaining algorithms (Support Vector Machine, Random Forest, and a feedforward Neural Network) will be explored in the final report.
+
+% ============================================================
+\section{Problem Statement}
+\label{sec:problem}
+
+Given a set of student features (demographics, family background, study habits, lifestyle, and optionally an early academic indicator), we aim to classify each student into one of four attention-level categories:
+
+\begin{enumerate}[nosep]
+    \item \textbf{High} --- Student is in the bottom quartile of final grades; requires significant extra attention.
+    \item \textbf{Moderate} --- Student is in the 25th--50th percentile; needs moderate intervention.
+    \item \textbf{Low} --- Student is in the 50th--75th percentile; minor support may help.
+    \item \textbf{No Extra} --- Student is in the top quartile; performing well.
+\end{enumerate}
+
+This is a \emph{multi-class classification} problem.
+Because no dataset comes with a pre-defined attention label, we engineer the target variable from grade-related columns, which are then excluded from the feature set (wholly or partially) to prevent data leakage.
+
+% ============================================================
+\section{Datasets}
+\label{sec:datasets}
+
+\subsection{UCI Student Performance Dataset}
+
+The UCI Student Performance dataset~\cite{cortez2008} was collected via school reports and student questionnaires from two secondary schools in Portugal.
+It contains records for two courses---Mathematics (395 students) and Portuguese language (649 students)---with 33 attributes each.
+We concatenate both course files, adding a \texttt{subject} indicator, to obtain \textbf{1,044 total records}.
+
+Key feature categories include:
+\begin{itemize}[nosep]
+    \item \textbf{Demographics:} age, sex, address type, family size, parental cohabitation status.
+    \item \textbf{Family:} mother's and father's education level and occupation, family relationship quality, guardian.
+    \item \textbf{Academic behavior:} study time, past failures, school/family/paid educational support, desire for higher education.
+    \item \textbf{Lifestyle:} free time, social outings, weekday/weekend alcohol consumption, health status.
+    \item \textbf{School:} school name, reason for choosing school, travel time, absences, nursery attendance, internet access, extracurricular activities.
+    \item \textbf{Grades:} G1 (first-period), G2 (second-period), G3 (final) --- scale 0--20.
+\end{itemize}
+
+\subsection{Kaggle Student Performance Dataset}
+
+The Kaggle dataset~\cite{kaggle2024} contains \textbf{2,392 records} of high-school student performance with 15 attributes.
+All features are already numerically encoded:
+\begin{itemize}[nosep]
+    \item \textbf{Demographics:} age, gender, ethnicity.
+    \item \textbf{Family:} parental education level, parental support level.
+    \item \textbf{Academic:} weekly study time, absences, tutoring.
+    \item \textbf{Extracurricular:} extracurricular activities, sports, music, volunteering.
+    \item \textbf{Performance:} GPA (0.0--4.0), GradeClass (categorical letter grade).
+\end{itemize}
+
+% ============================================================
+\section{Methodology}
+\label{sec:methodology}
+
+\subsection{Target Variable Creation}
+\label{sec:target}
+
+Neither dataset includes a direct ``attention needed'' label.
+We therefore engineer the target variable from grade-related columns.
+
+\paragraph{UCI Dataset.}
+The project objective is \emph{early identification} of at-risk students.
+In a realistic scenario, after the first grading period the teacher already has access to the first-period grade (G1), but the final grade (G3) is unknown.
+Accordingly, we define the target using \textbf{G3 only} via quantile-based binning (\texttt{pd.qcut}) into four groups.
+\textbf{G1 is retained as a feature} because it is the strongest early academic signal that would realistically be available at prediction time.
+G2 and G3 are dropped from the feature set to prevent data leakage.
+
+\paragraph{Kaggle Dataset.}
+We apply quantile-based binning on the GPA column to produce four perfectly balanced classes (598 students each).
+Both GPA and GradeClass are dropped from the feature set.
+
+\subsection{Data Preprocessing and Feature Engineering}
+\label{sec:preprocessing}
+
+\paragraph{UCI Dataset.}
+After target creation, we apply the following preprocessing pipeline:
+\begin{enumerate}[nosep]
+    \item \textbf{Feature removal:} Drop G2, G3 (leakage), and \texttt{nursery} (low predictive signal).
+    \item \textbf{Feature engineering:} Create 8 composite features capturing stronger signals:
+    \begin{itemize}[nosep]
+        \item \texttt{parent\_edu\_total}, \texttt{parent\_edu\_product} (combined parental education),
+        \item \texttt{total\_alcohol} (weekday + weekend alcohol),
+        \item \texttt{study\_freetime\_ratio},
+        \item \texttt{social\_engagement} (free time + going out),
+        \item \texttt{has\_failures} (binary: any past failures),
+        \item \texttt{good\_habits} (study time $\times$ inverse alcohol),
+        \item \texttt{any\_support} (any form of educational support).
+    \end{itemize}
+    \item \textbf{Encoding:} Binary yes/no features are mapped to 0/1 directly; remaining categorical features are one-hot encoded with \texttt{drop\_first=True}.
+    \item \textbf{Label encoding} of the target variable.
+    \item \textbf{Stratified train/test split:} 70\% training, 30\% testing.
+\end{enumerate}
+The resulting feature matrix has \textbf{48 features} after encoding.
+
+\paragraph{Kaggle Dataset.}
+All features are already numerical, so encoding is straightforward:
+\begin{enumerate}[nosep]
+    \item \textbf{Drop} StudentID, GPA, GradeClass.
+    \item \textbf{StandardScaler} applied to all 12 remaining features.
+    \item \textbf{Stratified train/test split:} 70\% training (1,674), 30\% testing (718).
+\end{enumerate}
+
+\subsection{Model: Logistic Regression}
+\label{sec:model}
+
+We use Logistic Regression as the baseline classifier for both datasets.
+For the UCI dataset, we employ a \texttt{sklearn.Pipeline} that chains four stages:
+\begin{enumerate}[nosep]
+    \item \texttt{StandardScaler} --- normalize all features.
+    \item \texttt{PolynomialFeatures(degree=2, interaction\_only=True)} --- generate pairwise interaction terms, allowing the linear model to capture non-linear relationships.
+    \item \texttt{SelectKBest(f\_classif)} --- prune low-signal features from the expanded feature space.
+    \item \texttt{LogisticRegression} --- with \texttt{class\_weight='balanced'} to handle residual class imbalance.
+\end{enumerate}
+
+Hyperparameters are tuned via \texttt{GridSearchCV} with 5-fold stratified cross-validation over:
+\begin{itemize}[nosep]
+    \item \texttt{selector\_\_k} $\in \{30, 50, 75, 100\}$ (number of selected features),
+    \item \texttt{classifier\_\_C} $\in \{0.01, 0.1, 1, 10, 100\}$ (regularization strength).
+\end{itemize}
+
+For the Kaggle dataset, a simpler Logistic Regression (with \texttt{StandardScaler} preprocessing and \texttt{class\_weight='balanced'}) suffices due to the cleaner feature set and larger sample size.
+
+% ============================================================
+\section{Exploratory Data Analysis}
+\label{sec:eda}
+
+\subsection{UCI Dataset}
+
+\paragraph{Dataset overview.}
+The merged UCI dataset contains 1,044 records with 34 columns and zero missing values.
+The dataset includes 16 numerical and 17 categorical attributes (plus the engineered \texttt{subject} indicator).
+
+\paragraph{Target distribution.}
+Figure~\ref{fig:uci_target} shows the target variable distribution after quantile binning on G3.
+Due to the discrete nature of G3 scores (integers 0--20), perfect quartile balance is not achievable; the largest class (High) contains 383 students while the smallest (Moderate) contains 151.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/uci_target_dist.pdf}
+    \caption{UCI dataset target variable distribution (derived from G3 final grade).}
+    \label{fig:uci_target}
+\end{figure}
+
+\paragraph{Grade distributions.}
+Figure~\ref{fig:uci_grades} visualizes the distributions of G1, G2, and G3 broken down by attention level.
+As expected, the three grade columns are highly correlated with each other ($r > 0.80$), and a clear separation between attention-level groups is visible, especially in G3 which defines the target.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{figures/uci_grade_dist.pdf}
+    \caption{UCI dataset --- G1, G2, G3 grade distributions by attention level.}
+    \label{fig:uci_grades}
+\end{figure}
+
+\paragraph{Correlation analysis.}
+Figure~\ref{fig:uci_corr} presents the correlation heatmap of all numerical features.
+Notable observations include:
+\begin{itemize}[nosep]
+    \item G1, G2, G3 are strongly correlated ($r > 0.80$), justifying the use of G1 as an early predictor of G3.
+    \item Mother's education (\texttt{Medu}) and father's education (\texttt{Fedu}) are moderately correlated ($r \approx 0.62$).
+    \item Weekday and weekend alcohol consumption are correlated ($r \approx 0.65$).
+    \item \texttt{failures} shows negative correlation with all three grades.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{figures/uci_corr_heatmap.pdf}
+    \caption{UCI dataset --- correlation heatmap of numerical features.}
+    \label{fig:uci_corr}
+\end{figure}
+
+\subsection{Kaggle Dataset}
+
+\paragraph{Target distribution.}
+The Kaggle dataset yields perfectly balanced classes (598 students per class) thanks to the continuous nature of the GPA column (Figure~\ref{fig:kaggle_target}).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/kaggle_target_dist.pdf}
+    \caption{Kaggle dataset target variable distribution (derived from GPA).}
+    \label{fig:kaggle_target}
+\end{figure}
+
+\paragraph{Correlation analysis.}
+Figure~\ref{fig:kaggle_corr} shows the correlation heatmap for the Kaggle dataset.
+Key patterns include:
+\begin{itemize}[nosep]
+    \item \texttt{StudyTimeWeekly} has a moderate positive correlation with GPA.
+    \item \texttt{Absences} shows a negative correlation with GPA.
+    \item Most lifestyle features (sports, music, volunteering) show weak correlations with GPA, suggesting these are not strong individual predictors but may contribute in combination.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.82\textwidth]{figures/kaggle_corr_heatmap.pdf}
+    \caption{Kaggle dataset --- correlation heatmap.}
+    \label{fig:kaggle_corr}
+\end{figure}
+
+% ============================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{UCI Dataset Results}
+
+\paragraph{Hyperparameter tuning.}
+GridSearchCV with 5-fold stratified cross-validation selected the best hyperparameters as $k = 30$ (selected features) and $C = 0.1$ (regularization strength), yielding a \textbf{best cross-validation accuracy of 64.79\%}.
+
+\paragraph{Cross-validation performance.}
+Table~\ref{tab:uci_cv} reports the per-fold results.
+The model achieves a mean CV accuracy of $64.79\% \pm 3.08\%$ and mean CV F1 (macro) of $61.35\% \pm 2.89\%$, indicating reasonable consistency across folds.
+
+\begin{table}[H]
+    \centering
+    \caption{UCI dataset --- 5-fold stratified cross-validation results.}
+    \label{tab:uci_cv}
+    \begin{tabular}{@{}lccc@{}}
+        \toprule
+        \textbf{Fold} & \textbf{Train Accuracy} & \textbf{Test Accuracy} & \textbf{Test F1 (Macro)} \\
+        \midrule
+        1 & 0.7089 & 0.6644 & 0.6385 \\
+        2 & 0.7038 & 0.6712 & 0.6259 \\
+        3 & 0.7140 & 0.6781 & 0.6450 \\
+        4 & 0.6884 & 0.5959 & 0.5819 \\
+        5 & 0.7123 & 0.6301 & 0.5762 \\
+        \midrule
+        \textbf{Mean $\pm$ Std} & --- & $\mathbf{0.6479 \pm 0.0308}$ & $\mathbf{0.6135 \pm 0.0289}$ \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+Figure~\ref{fig:uci_cv} visualizes the cross-validation fold performance.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\textwidth]{figures/uci_cv_folds.pdf}
+    \caption{UCI dataset --- 5-fold cross-validation performance across folds.}
+    \label{fig:uci_cv}
+\end{figure}
+
+\paragraph{Held-out test set.}
+On the 30\% held-out test set (314 samples), the model achieves an overall accuracy of \textbf{63.06\%}.
+Table~\ref{tab:uci_report} shows the per-class precision, recall, and F1 scores.
+
+\begin{table}[H]
+    \centering
+    \caption{UCI dataset --- classification report on held-out test set.}
+    \label{tab:uci_report}
+    \begin{tabular}{@{}lcccc@{}}
+        \toprule
+        \textbf{Class} & \textbf{Precision} & \textbf{Recall} & \textbf{F1 Score} & \textbf{Support} \\
+        \midrule
+        High       & 0.85 & 0.72 & 0.78 & 115 \\
+        Low        & 0.59 & 0.52 & 0.55 & 92  \\
+        Moderate   & 0.32 & 0.50 & 0.39 & 46  \\
+        No Extra   & 0.71 & 0.72 & 0.72 & 61  \\
+        \midrule
+        Macro Avg  & 0.62 & 0.62 & 0.61 & 314 \\
+        Weighted Avg & 0.67 & 0.63 & 0.64 & 314 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+The model performs best on the ``High'' attention class (F1 = 0.78), which is the most actionable category for intervention.
+The ``Moderate'' class is the weakest (F1 = 0.39), partly due to its small support (46 samples) and its position in a narrow grade range (G3 of 10--11).
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[b]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{figures/uci_confusion_matrix.pdf}
+        \caption{Confusion matrix.}
+        \label{fig:uci_cm}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{figures/uci_feature_importance.pdf}
+        \caption{Top 15 feature importances.}
+        \label{fig:uci_fi}
+    \end{subfigure}
+    \caption{UCI dataset --- confusion matrix and feature importances.}
+    \label{fig:uci_results}
+\end{figure}
+
+\paragraph{Feature importance.}
+Figure~\ref{fig:uci_fi} shows the top 15 features by mean absolute coefficient across classes.
+Notably, features involving G1 (first-period grade) and its interactions dominate, confirming that the early academic indicator is the strongest predictor.
+Engineered features such as \texttt{has\_failures} and \texttt{good\_habits} also appear, validating the feature engineering choices.
+
+\subsection{Kaggle Dataset Results}
+
+The Kaggle model achieves a training accuracy of \textbf{84.65\%} and a held-out test accuracy of \textbf{81.48\%}.
+Table~\ref{tab:kaggle_report} presents the classification report.
+
+\begin{table}[H]
+    \centering
+    \caption{Kaggle dataset --- classification report on held-out test set.}
+    \label{tab:kaggle_report}
+    \begin{tabular}{@{}lcccc@{}}
+        \toprule
+        \textbf{Class} & \textbf{Precision} & \textbf{Recall} & \textbf{F1 Score} & \textbf{Support} \\
+        \midrule
+        High       & 0.89 & 0.92 & 0.90 & 180 \\
+        Low        & 0.73 & 0.72 & 0.72 & 179 \\
+        Moderate   & 0.77 & 0.79 & 0.78 & 180 \\
+        No Extra   & 0.87 & 0.83 & 0.85 & 179 \\
+        \midrule
+        Macro Avg  & 0.81 & 0.81 & 0.81 & 718 \\
+        Weighted Avg & 0.81 & 0.81 & 0.81 & 718 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[b]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{figures/kaggle_confusion_matrix.pdf}
+        \caption{Confusion matrix.}
+        \label{fig:kaggle_cm}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{figures/kaggle_feature_importance.pdf}
+        \caption{Feature importances.}
+        \label{fig:kaggle_fi}
+    \end{subfigure}
+    \caption{Kaggle dataset --- confusion matrix and feature importances.}
+    \label{fig:kaggle_results}
+\end{figure}
+
+The ``High'' attention class achieves the best F1 score (0.90), making the model most reliable at identifying students who need the most support---precisely the use case targeted by this project.
+\texttt{Absences} and \texttt{StudyTimeWeekly} emerge as the most important features (Figure~\ref{fig:kaggle_fi}).
+
+\subsection{Comparison}
+
+Figure~\ref{fig:comparison} provides a side-by-side comparison of per-class F1 scores across the two datasets.
+Table~\ref{tab:comparison} summarizes the overall performance.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{figures/comparison_f1.pdf}
+    \caption{Per-class F1 score comparison between UCI and Kaggle datasets.}
+    \label{fig:comparison}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{Overall performance comparison of Logistic Regression on both datasets.}
+    \label{tab:comparison}
+    \begin{tabular}{@{}lccccc@{}}
+        \toprule
+        \textbf{Dataset} & \textbf{Samples} & \textbf{Features} & \textbf{CV Accuracy} & \textbf{Test Accuracy} & \textbf{Macro F1} \\
+        \midrule
+        UCI    & 1,044 & 48 & 64.79\% & 63.06\% & 0.61 \\
+        Kaggle & 2,392 & 12 & --- & 81.48\% & 0.81 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+% ============================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{Why does the Kaggle model outperform the UCI model?}
+Several factors contribute to the Kaggle dataset's superior performance:
+\begin{enumerate}[nosep]
+    \item \textbf{Larger sample size:} 2,392 vs. 1,044 records provides more training signal.
+    \item \textbf{Perfectly balanced classes:} The continuous GPA column enables exact quartile splits, whereas the discrete G3 values in the UCI dataset produce imbalanced classes.
+    \item \textbf{Cleaner feature--target relationship:} The Kaggle features (study time, absences, tutoring) have stronger and more direct correlations with GPA.
+    \item \textbf{Fewer noisy features:} 12 well-curated numerical features versus 48 encoded features (many of which are weakly informative one-hot columns).
+\end{enumerate}
+
+\paragraph{UCI dataset challenges.}
+The UCI dataset is inherently more challenging for the following reasons:
+\begin{itemize}[nosep]
+    \item The demographic and lifestyle features are \emph{weak} predictors of fine-grained grade quartiles.
+    \item Without G1 as a feature, accuracy would be capped at approximately 40\%---barely above the 25\% random baseline for 4 classes.
+    \item The use of G1 as an early indicator is essential and domain-justified: it simulates the realistic scenario where a teacher uses the first-period grade to identify students who may struggle by the end of the semester.
+\end{itemize}
+
+\paragraph{Logistic Regression as a baseline.}
+As a linear model, Logistic Regression is limited in its ability to capture complex non-linear feature interactions.
+The use of polynomial interaction features and feature selection in the UCI pipeline partially addresses this, but more expressive models (Random Forest, SVM with non-linear kernels, Neural Networks) are expected to improve performance, particularly on the UCI dataset.
+
+% ============================================================
+\section{Future Work}
+\label{sec:future}
+
+For the final submission, we plan the following extensions:
+
+\begin{enumerate}[nosep]
+    \item \textbf{Additional models:} Train and evaluate Support Vector Machine (with RBF kernel), Random Forest, and a feedforward Neural Network.
+    \item \textbf{Comprehensive hyperparameter tuning:} Extend GridSearchCV / RandomizedSearchCV across all models.
+    \item \textbf{Cross-dataset generalization:} Explore training on one dataset and testing on the other (after feature alignment) to assess model transferability.
+    \item \textbf{Feature importance analysis:} Compare feature importances across models to identify the most robust predictors.
+    \item \textbf{Error analysis:} Perform detailed misclassification analysis to understand failure modes.
+    \item \textbf{Ensemble methods:} Explore stacking or voting classifiers combining the best individual models.
+\end{enumerate}
+
+% ============================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+This mid-term report establishes the data pipeline, exploratory analysis, and baseline Logistic Regression models for predicting student academic performance.
+The Kaggle model achieves a strong 81.48\% test accuracy, while the UCI model reaches 63.06\%---a reasonable baseline given the inherent difficulty of predicting fine-grained grade quartiles from predominantly demographic features augmented with one early academic indicator.
+
+Importantly, the ``High'' attention class (students most in need of intervention) achieves the highest F1 scores in both models (0.78 for UCI, 0.90 for Kaggle), making the system most reliable where it matters most.
+The remaining models planned for the final submission are expected to push these numbers higher, particularly on the UCI dataset where the linear model's expressiveness is a limiting factor.
+
+% ============================================================
+\bibliographystyle{plainnat}
+\begin{thebibliography}{9}
+
+\bibitem[Cortez and Silva, 2008]{cortez2008}
+P.~Cortez and A.~Silva.
+\newblock Using data mining to predict secondary school student performance.
+\newblock In \emph{Proceedings of the 5th Future Business Technology Conference (FUBUTEC 2008)}, pages 5--12, Porto, Portugal, 2008.
+\newblock Dataset available at: \url{https://archive.ics.uci.edu/dataset/320/student+performance}
+
+\bibitem[Elkharoua, 2024]{kaggle2024}
+R.~Elkharoua.
+\newblock Students performance dataset.
+\newblock Kaggle, 2024.
+\newblock \url{https://www.kaggle.com/datasets/rabieelkharoua/students-performance-dataset/data}
+
+\bibitem[Pedregosa et~al., 2011]{sklearn}
+F.~Pedregosa, G.~Varoquaux, A.~Gramfort, V.~Michel, B.~Thirion, O.~Grisel, M.~Blondel, P.~Prettenhofer, R.~Weiss, V.~Dubourg, J.~Vanderplas, A.~Passos, D.~Cournapeau, M.~Brucher, M.~Perrot, and E.~Duchesnay.
+\newblock Scikit-learn: Machine learning in Python.
+\newblock \emph{Journal of Machine Learning Research}, 12:2825--2830, 2011.
+
+\end{thebibliography}
+
+\end{document}
